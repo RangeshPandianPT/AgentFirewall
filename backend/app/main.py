@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from typing import Any
+
+import httpx
+from fastapi import FastAPI, Request
+
+from backend.app.api.routes_actions import router as actions_router
+from backend.app.config import PolicyConfig, Settings, load_and_validate_policy
+
+
+def create_app(settings_override: Settings | None = None) -> FastAPI:
+    settings = settings_override or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        # Fail-closed: refuse to start if policy is missing or invalid.
+        policy: PolicyConfig = load_and_validate_policy(settings.policy_path)
+        app.state.settings = settings
+        app.state.policy = policy
+        yield
+
+    app = FastAPI(
+        title="AI Agent Security Firewall",
+        version="0.1.0",
+        description="Runtime Authorization and Verification Layer for Tool-Using AI Agents",
+        lifespan=lifespan,
+    )
+
+    app.include_router(actions_router)
+
+    @app.get("/health", tags=["health"])
+    async def health_check(request: Request) -> dict[str, Any]:
+        app_settings: Settings = request.app.state.settings
+        policy: PolicyConfig = request.app.state.policy
+
+        ollama_reachable = False
+        try:
+            async with httpx.AsyncClient(timeout=1.0) as client:
+                resp = await client.get(f"{app_settings.ollama_base_url}/api/tags")
+                ollama_reachable = resp.status_code == 200
+        except httpx.HTTPError:
+            ollama_reachable = False
+
+        return {
+            "status": "ok",
+            "environment": app_settings.firewall_env,
+            "policy_version": policy.version,
+            "ollama": {
+                "reachable": ollama_reachable,
+                "model": app_settings.ollama_model,
+            },
+        }
+
+    return app
+
+
+app = create_app()
