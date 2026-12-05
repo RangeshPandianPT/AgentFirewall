@@ -1,0 +1,36 @@
+version: "0.1.0"
+default_effect: deny
+
+tools:
+  workspace.read:
+    effect: allow
+    allowed_roots:
+      - "./workspace"
+    max_bytes: 2000000
+    deny_patterns:
+      - ".env"
+      - "id_rsa"
+      - "secrets"
+
+  workspace.write:
+    effect: require_approval
+    allowed_roots:
+      - "./workspace/output"
+    allow_overwrite: false
+    max_bytes: 500000
+
+  database.select:
+    effect: allow
+    read_only: true
+    allowed_tables:
+      - "public.documents"
+    max_rows: 100
+
+  database.update:
+    effect: deny
+
+  shell.execute:
+    effect: deny
+
+  credential.read:
+    effect: deny
