@@ -8,6 +8,9 @@ from fastapi import FastAPI, Request
 
 from backend.app.api.routes_actions import router as actions_router
 from backend.app.config import PolicyConfig, Settings, load_and_validate_policy
+from backend.app.tools.base import ToolRegistry
+from backend.app.tools.mock_database import DatabaseSelectAdapter, ensure_mock_database
+from backend.app.tools.mock_filesystem import WorkspaceReadAdapter, WorkspaceWriteAdapter
 
 
 def create_app(settings_override: Settings | None = None) -> FastAPI:
@@ -17,8 +20,18 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         # Fail-closed: refuse to start if policy is missing or invalid.
         policy: PolicyConfig = load_and_validate_policy(settings.policy_path)
+
+        settings.workspace_root.mkdir(parents=True, exist_ok=True)
+        ensure_mock_database(settings.database_path)
+
+        registry = ToolRegistry()
+        registry.register(WorkspaceReadAdapter(settings.workspace_root))
+        registry.register(WorkspaceWriteAdapter(settings.workspace_root))
+        registry.register(DatabaseSelectAdapter(settings.database_path))
+
         app.state.settings = settings
         app.state.policy = policy
+        app.state.tool_registry = registry
         yield
 
     app = FastAPI(
