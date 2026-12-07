@@ -6,8 +6,8 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, status
 
 from backend.app.config import PolicyConfig
-from backend.app.firewall.normalizer import NormalizationError, normalize_action
-from backend.app.schemas.action import ActionRequest
+from backend.app.firewall.normalizer import NormalizationError, compute_action_hash, normalize_action
+from backend.app.schemas.action import ActionRequest, ToolResult
 from backend.app.schemas.decision import (
     ActionStateRecord,
     DecisionOutcome,
@@ -15,6 +15,7 @@ from backend.app.schemas.decision import (
     ModelAssessment,
     RiskAssessment,
 )
+from backend.app.tools.base import ToolExecutionError, ToolRegistry, ToolSecurityViolation
 
 router = APIRouter(prefix="/v1/actions", tags=["actions"])
 
@@ -89,6 +90,7 @@ def evaluate_action(payload: ActionRequest, request: Request) -> DecisionRespons
     _ACTION_STORE[server_request_id] = ActionStateRecord(
         request_id=server_request_id,
         session_id=payload.session_id,
+        principal_id=payload.caller.principal_id,
         tool=normalized.tool,
         canonical_arguments=normalized.canonical_arguments,
         action_hash=normalized.action_hash,
@@ -98,6 +100,72 @@ def evaluate_action(payload: ActionRequest, request: Request) -> DecisionRespons
     )
 
     return response
+
+
+@router.post("/{request_id}/execute", response_model=ToolResult)
+async def execute_action(request_id: str, request: Request) -> ToolResult:
+    record = _ACTION_STORE.get(request_id)
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Action request '{request_id}' not found.",
+        )
+
+    if record.lifecycle_state == "executed":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Action '{request_id}' has already been executed.",
+        )
+
+    if record.decision != "ALLOW" and record.lifecycle_state != "approved":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Execution blocked: decision is '{record.decision}'.",
+        )
+
+    policy: PolicyConfig = request.app.state.policy
+    registry: ToolRegistry = request.app.state.tool_registry
+
+    expected_hash = compute_action_hash(
+        tool=record.tool,
+        canonical_arguments=record.canonical_arguments,
+        principal_id=record.principal_id,
+        session_id=record.session_id,
+        policy_version=policy.version,
+    )
+    if expected_hash != record.action_hash:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Action hash mismatch; execution aborted.",
+        )
+
+    adapter = registry.get(record.tool)
+    policy_rule = policy.tools.get(record.tool)
+    if adapter is None or policy_rule is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"No permitted adapter registered for tool '{record.tool}'.",
+        )
+
+    try:
+        result = await adapter.execute(
+            record.canonical_arguments,
+            request_id=record.request_id,
+            policy_rule=policy_rule,
+        )
+    except ToolSecurityViolation as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except ToolExecutionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    record.lifecycle_state = "executed"
+    return result
 
 
 @router.get("/{request_id}", response_model=ActionStateRecord)
