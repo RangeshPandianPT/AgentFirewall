@@ -45,6 +45,7 @@ class ActionStateRecord(BaseModel):
 
     request_id: str
     session_id: str
+    principal_id: str
     tool: str
     canonical_arguments: dict[str, Any]
     action_hash: str
