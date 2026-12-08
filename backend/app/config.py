@@ -30,6 +30,8 @@ class PolicyConfig(BaseModel):
 
     version: str = Field(min_length=1)
     default_effect: Literal["deny", "allow"] = "deny"
+    session_max_actions: int = Field(default=50, gt=0)
+    allowed_principals: list[str] = Field(default_factory=list)
     tools: dict[str, ToolPolicyRule] = Field(default_factory=dict)
 
 

@@ -32,6 +32,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         app.state.settings = settings
         app.state.policy = policy
         app.state.tool_registry = registry
+        app.state.action_store = {}
+        app.state.session_counts = {}
         yield
 
     app = FastAPI(
