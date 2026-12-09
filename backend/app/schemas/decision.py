@@ -23,6 +23,13 @@ class ModelAssessment(BaseModel):
 
     status: ModelStatus
     suspicious: bool | None = None
+    categories: list[str] = Field(default_factory=list)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    evidence_spans: list[str] = Field(default_factory=list)
+    recommended_review: str | None = None
+    model_tag: str | None = None
+    prompt_version: str | None = None
+    duration_ms: float | None = None
 
 
 class DecisionResponse(BaseModel):
