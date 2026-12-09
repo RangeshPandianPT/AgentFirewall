@@ -11,7 +11,9 @@ from backend.app.main import create_app
 
 @pytest.fixture()
 def client() -> TestClient:
-    app = create_app(Settings(policy_path=Path("policies/default.yaml")))
+    app = create_app(
+        Settings(policy_path=Path("policies/default.yaml"), enable_llm_analyzer=False)
+    )
     with TestClient(app) as test_client:
         yield test_client
 

@@ -206,6 +206,7 @@ def test_gateway_returns_deny_on_path_traversal_and_enforces_determinism(tmp_pat
             policy_path=Path("policies/default.yaml"),
             workspace_root=tmp_path / "ws",
             database_path=tmp_path / "db.sqlite",
+            enable_llm_analyzer=False,
         )
     )
     with TestClient(app) as client:

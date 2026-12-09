@@ -8,6 +8,8 @@ from fastapi import FastAPI, Request
 
 from backend.app.api.routes_actions import router as actions_router
 from backend.app.config import PolicyConfig, Settings, load_and_validate_policy
+from backend.app.llm.ollama_client import OllamaClient
+from backend.app.llm.security_analyzer import SecurityAnalyzer
 from backend.app.tools.base import ToolRegistry
 from backend.app.tools.mock_database import DatabaseSelectAdapter, ensure_mock_database
 from backend.app.tools.mock_filesystem import WorkspaceReadAdapter, WorkspaceWriteAdapter
@@ -29,9 +31,21 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         registry.register(WorkspaceWriteAdapter(settings.workspace_root))
         registry.register(DatabaseSelectAdapter(settings.database_path))
 
+        ollama_client = OllamaClient(
+            base_url=settings.ollama_base_url,
+            model=settings.ollama_model,
+            timeout_seconds=settings.ollama_timeout_seconds,
+            max_concurrency=settings.ollama_max_concurrency,
+        )
+        security_analyzer = SecurityAnalyzer(
+            ollama_client,
+            enabled=settings.enable_llm_analyzer,
+        )
+
         app.state.settings = settings
         app.state.policy = policy
         app.state.tool_registry = registry
+        app.state.security_analyzer = security_analyzer
         app.state.action_store = {}
         app.state.session_counts = {}
         yield
