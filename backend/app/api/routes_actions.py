@@ -8,19 +8,22 @@ from fastapi import APIRouter, HTTPException, Request, status
 from backend.app.config import PolicyConfig
 from backend.app.firewall.normalizer import NormalizationError, compute_action_hash, normalize_action
 from backend.app.firewall.policy_engine import evaluate_policy
+from backend.app.firewall.provenance import summarize_provenance
 from backend.app.firewall.risk_engine import compute_risk_assessment
+from backend.app.llm.security_analyzer import SecurityAnalyzer
 from backend.app.schemas.action import ActionRequest, ToolResult
-from backend.app.schemas.decision import ActionStateRecord, DecisionResponse, ModelAssessment
+from backend.app.schemas.decision import ActionStateRecord, DecisionOutcome, DecisionResponse
 from backend.app.tools.base import ToolExecutionError, ToolRegistry, ToolSecurityViolation
 
 router = APIRouter(prefix="/v1/actions", tags=["actions"])
 
 
 @router.post("/evaluate", response_model=DecisionResponse)
-def evaluate_action(payload: ActionRequest, request: Request) -> DecisionResponse:
+async def evaluate_action(payload: ActionRequest, request: Request) -> DecisionResponse:
     policy: PolicyConfig = request.app.state.policy
     action_store: dict[str, ActionStateRecord] = request.app.state.action_store
     session_counts: dict[str, int] = request.app.state.session_counts
+    security_analyzer: SecurityAnalyzer = request.app.state.security_analyzer
 
     # Server always assigns the authoritative request_id.
     server_request_id = f"req-{uuid.uuid4().hex[:12]}"
@@ -41,36 +44,64 @@ def evaluate_action(payload: ActionRequest, request: Request) -> DecisionRespons
         policy=policy,
         session_action_count=current_count,
     )
+
+    analyzer_outcome = await security_analyzer.analyze(
+        request=payload,
+        tool=normalized.tool,
+        canonical_arguments=normalized.canonical_arguments,
+    )
+
     risk = compute_risk_assessment(
         policy_eval=policy_eval,
         context=payload.context,
-        model_suspicion=0.0,
+        model_suspicion=analyzer_outcome.model_suspicion_signal,
     )
+
+    prov_summary = summarize_provenance(payload.context)
+    final_decision: DecisionOutcome = policy_eval.decision
+    matched_rules = list(policy_eval.matched_rules)
+    reason = policy_eval.reason
+
+    # Deterministic policy remains authoritative; model output can only escalate ALLOW, never downgrade DENY.
+    if final_decision == "ALLOW":
+        if analyzer_outcome.assessment.status in ("unavailable", "error") and (
+            prov_summary.has_untrusted_context or risk.score >= 0.30
+        ):
+            final_decision = "REQUIRE_APPROVAL"
+            matched_rules.append("model-unavailable-escalation")
+            reason = "Analyzer unavailable under untrusted context; escalated for human approval."
+        elif analyzer_outcome.assessment.suspicious and (
+            analyzer_outcome.recommended_review in ("human_approval", "deny_recommended")
+            or risk.score >= 0.30
+        ):
+            final_decision = "REQUIRE_APPROVAL"
+            matched_rules.append("model-advisory-escalation")
+            reason = "Advisory analyzer flagged suspicious context; escalated for human approval."
 
     session_counts[payload.session_id] = current_count + 1
     approval_id = (
         f"approval-{uuid.uuid4().hex[:12]}"
-        if policy_eval.decision == "REQUIRE_APPROVAL"
+        if final_decision == "REQUIRE_APPROVAL"
         else None
     )
 
     response = DecisionResponse(
         request_id=server_request_id,
         action_hash=normalized.action_hash,
-        decision=policy_eval.decision,
+        decision=final_decision,
         policy_version=policy.version,
-        matched_rules=policy_eval.matched_rules,
+        matched_rules=matched_rules,
         risk=risk,
-        model_assessment=ModelAssessment(status="skipped", suspicious=None),
+        model_assessment=analyzer_outcome.assessment,
         approval_id=approval_id,
-        execution_allowed=(policy_eval.decision == "ALLOW"),
-        reason=policy_eval.reason,
+        execution_allowed=(final_decision == "ALLOW"),
+        reason=reason,
     )
 
     lifecycle: Literal["evaluated", "pending_approval", "approved", "denied", "executed"] = (
         "pending_approval"
-        if policy_eval.decision == "REQUIRE_APPROVAL"
-        else ("denied" if policy_eval.decision == "DENY" else "evaluated")
+        if final_decision == "REQUIRE_APPROVAL"
+        else ("denied" if final_decision == "DENY" else "evaluated")
     )
 
     action_store[server_request_id] = ActionStateRecord(
@@ -80,7 +111,7 @@ def evaluate_action(payload: ActionRequest, request: Request) -> DecisionRespons
         tool=normalized.tool,
         canonical_arguments=normalized.canonical_arguments,
         action_hash=normalized.action_hash,
-        decision=policy_eval.decision,
+        decision=final_decision,
         lifecycle_state=lifecycle,
         decision_response=response,
     )
