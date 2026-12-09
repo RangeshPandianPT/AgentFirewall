@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:7b"
     ollama_timeout_seconds: float = 5.0
+    ollama_max_concurrency: int = 2
+    enable_llm_analyzer: bool = True
 
     audit_hmac_key: str = "dev-only-placeholder-key-change-me"
 
