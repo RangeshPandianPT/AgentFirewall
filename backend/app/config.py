@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     policy_path: Path = Path("./policies/default.yaml")
     workspace_root: Path = Path("./workspace")
     database_path: Path = Path("./workspace/mock_firewall.db")
+    approval_db_path: Path = Path("./workspace/firewall_state.db")
+    approval_ttl_seconds: int = 300
 
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:7b"
