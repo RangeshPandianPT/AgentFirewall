@@ -6,6 +6,11 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, status
 
 from backend.app.config import PolicyConfig
+from backend.app.firewall.approval_service import (
+    ApprovalError,
+    ApprovalNotFoundError,
+    ApprovalService,
+)
 from backend.app.firewall.normalizer import NormalizationError, compute_action_hash, normalize_action
 from backend.app.firewall.policy_engine import evaluate_policy
 from backend.app.firewall.provenance import summarize_provenance
@@ -84,6 +89,19 @@ async def evaluate_action(payload: ActionRequest, request: Request) -> DecisionR
         if final_decision == "REQUIRE_APPROVAL"
         else None
     )
+
+    if approval_id is not None:
+        approval_service: ApprovalService = request.app.state.approval_service
+        approval_service.create_pending_approval(
+            approval_id=approval_id,
+            request_id=server_request_id,
+            action_hash=normalized.action_hash,
+            principal_id=payload.caller.principal_id,
+            session_id=payload.session_id,
+            policy_version=policy.version,
+            tool=normalized.tool,
+            canonical_arguments=normalized.canonical_arguments,
+        )
 
     response = DecisionResponse(
         request_id=server_request_id,
@@ -168,6 +186,28 @@ async def execute_action(request_id: str, request: Request) -> ToolResult:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Action hash mismatch; execution aborted.",
         )
+
+    if record.decision == "REQUIRE_APPROVAL":
+        approval_id = record.decision_response.approval_id
+        if not approval_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Missing approval binding for high-impact action.",
+            )
+        approval_service: ApprovalService = request.app.state.approval_service
+        try:
+            approval_service.verify_and_consume_approval(
+                approval_id=approval_id,
+                expected_action_hash=expected_hash,
+                expected_principal_id=record.principal_id,
+                expected_session_id=record.session_id,
+                expected_policy_version=policy.version,
+            )
+        except (ApprovalError, ApprovalNotFoundError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=str(exc),
+            ) from exc
 
     adapter = registry.get(record.tool)
     policy_rule = policy.tools.get(record.tool)

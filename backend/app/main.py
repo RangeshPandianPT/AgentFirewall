@@ -7,7 +7,9 @@ import httpx
 from fastapi import FastAPI, Request
 
 from backend.app.api.routes_actions import router as actions_router
+from backend.app.api.routes_approvals import router as approvals_router
 from backend.app.config import PolicyConfig, Settings, load_and_validate_policy
+from backend.app.firewall.approval_service import ApprovalService
 from backend.app.llm.ollama_client import OllamaClient
 from backend.app.llm.security_analyzer import SecurityAnalyzer
 from backend.app.tools.base import ToolRegistry
@@ -42,10 +44,16 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             enabled=settings.enable_llm_analyzer,
         )
 
+        approval_service = ApprovalService(
+            settings.approval_db_path,
+            ttl_seconds=settings.approval_ttl_seconds,
+        )
+
         app.state.settings = settings
         app.state.policy = policy
         app.state.tool_registry = registry
         app.state.security_analyzer = security_analyzer
+        app.state.approval_service = approval_service
         app.state.action_store = {}
         app.state.session_counts = {}
         yield
@@ -58,6 +66,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     )
 
     app.include_router(actions_router)
+    app.include_router(approvals_router)
 
     @app.get("/health", tags=["health"])
     async def health_check(request: Request) -> dict[str, Any]:

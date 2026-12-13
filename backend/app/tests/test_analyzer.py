@@ -131,6 +131,7 @@ def _client_with_mock_analyzer(tmp_path: Path, transport: httpx.MockTransport) -
             policy_path=Path("policies/default.yaml"),
             workspace_root=tmp_path / "ws",
             database_path=tmp_path / "db.sqlite",
+            approval_db_path=tmp_path / "approval.db",
             enable_llm_analyzer=True,
         )
     )
