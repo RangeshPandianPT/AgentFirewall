@@ -10,6 +10,7 @@ from backend.app.api.routes_actions import router as actions_router
 from backend.app.api.routes_approvals import router as approvals_router
 from backend.app.config import PolicyConfig, Settings, load_and_validate_policy
 from backend.app.firewall.approval_service import ApprovalService
+from backend.app.firewall.runtime_monitor import RuntimeMonitor
 from backend.app.llm.ollama_client import OllamaClient
 from backend.app.llm.security_analyzer import SecurityAnalyzer
 from backend.app.tools.base import ToolRegistry
@@ -48,12 +49,14 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             settings.approval_db_path,
             ttl_seconds=settings.approval_ttl_seconds,
         )
+        runtime_monitor = RuntimeMonitor(workspace_root=settings.workspace_root)
 
         app.state.settings = settings
         app.state.policy = policy
         app.state.tool_registry = registry
         app.state.security_analyzer = security_analyzer
         app.state.approval_service = approval_service
+        app.state.runtime_monitor = runtime_monitor
         app.state.action_store = {}
         app.state.session_counts = {}
         yield
