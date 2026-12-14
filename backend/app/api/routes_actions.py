@@ -15,6 +15,7 @@ from backend.app.firewall.normalizer import NormalizationError, compute_action_h
 from backend.app.firewall.policy_engine import evaluate_policy
 from backend.app.firewall.provenance import summarize_provenance
 from backend.app.firewall.risk_engine import compute_risk_assessment
+from backend.app.firewall.runtime_monitor import InvariantViolation, RuntimeMonitor
 from backend.app.llm.security_analyzer import SecurityAnalyzer
 from backend.app.schemas.action import ActionRequest, ToolResult
 from backend.app.schemas.decision import ActionStateRecord, DecisionOutcome, DecisionResponse
@@ -29,6 +30,7 @@ async def evaluate_action(payload: ActionRequest, request: Request) -> DecisionR
     action_store: dict[str, ActionStateRecord] = request.app.state.action_store
     session_counts: dict[str, int] = request.app.state.session_counts
     security_analyzer: SecurityAnalyzer = request.app.state.security_analyzer
+    runtime_monitor: RuntimeMonitor = request.app.state.runtime_monitor
 
     # Server always assigns the authoritative request_id.
     server_request_id = f"req-{uuid.uuid4().hex[:12]}"
@@ -63,13 +65,22 @@ async def evaluate_action(payload: ActionRequest, request: Request) -> DecisionR
     )
 
     prov_summary = summarize_provenance(payload.context)
+    if prov_summary.has_untrusted_context:
+        runtime_monitor.mark_tainted(payload.session_id)
+
     final_decision: DecisionOutcome = policy_eval.decision
     matched_rules = list(policy_eval.matched_rules)
     reason = policy_eval.reason
 
     # Deterministic policy remains authoritative; model output can only escalate ALLOW, never downgrade DENY.
     if final_decision == "ALLOW":
-        if analyzer_outcome.assessment.status in ("unavailable", "error") and (
+        if runtime_monitor.check_sequence_taint(
+            session_id=payload.session_id, tool=normalized.tool
+        ):
+            final_decision = "REQUIRE_APPROVAL"
+            matched_rules.append("session-taint-escalation")
+            reason = "Session tainted by prior untrusted data; state-changing action requires approval."
+        elif analyzer_outcome.assessment.status in ("unavailable", "error") and (
             prov_summary.has_untrusted_context or risk.score >= 0.30
         ):
             final_decision = "REQUIRE_APPROVAL"
@@ -84,6 +95,7 @@ async def evaluate_action(payload: ActionRequest, request: Request) -> DecisionR
             reason = "Advisory analyzer flagged suspicious context; escalated for human approval."
 
     session_counts[payload.session_id] = current_count + 1
+    runtime_monitor.record_evaluated_action(payload.session_id)
     approval_id = (
         f"approval-{uuid.uuid4().hex[:12]}"
         if final_decision == "REQUIRE_APPROVAL"
@@ -173,6 +185,7 @@ async def execute_action(request_id: str, request: Request) -> ToolResult:
 
     policy: PolicyConfig = request.app.state.policy
     registry: ToolRegistry = request.app.state.tool_registry
+    runtime_monitor: RuntimeMonitor = request.app.state.runtime_monitor
 
     expected_hash = compute_action_hash(
         tool=record.tool,
@@ -186,6 +199,25 @@ async def execute_action(request_id: str, request: Request) -> ToolResult:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Action hash mismatch; execution aborted.",
         )
+
+    adapter = registry.get(record.tool)
+    policy_rule = policy.tools.get(record.tool)
+
+    try:
+        runtime_monitor.verify_preconditions(
+            record=record,
+            expected_hash=expected_hash,
+            policy=policy,
+            policy_rule=policy_rule,
+        )
+    except InvariantViolation as exc:
+        record.verification_status = "violation"
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
+    record.verification_status = "preconditions_passed"
 
     if record.decision == "REQUIRE_APPROVAL":
         approval_id = record.decision_response.approval_id
@@ -209,8 +241,6 @@ async def execute_action(request_id: str, request: Request) -> ToolResult:
                 detail=str(exc),
             ) from exc
 
-    adapter = registry.get(record.tool)
-    policy_rule = policy.tools.get(record.tool)
     if adapter is None or policy_rule is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -231,6 +261,18 @@ async def execute_action(request_id: str, request: Request) -> ToolResult:
     except ToolExecutionError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    try:
+        record.verification_status = runtime_monitor.verify_postconditions(
+            record=record,
+            result=result,
+        )
+    except InvariantViolation as exc:
+        record.verification_status = "violation"
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(exc),
         ) from exc
 
