@@ -58,5 +58,8 @@ class ActionStateRecord(BaseModel):
     action_hash: str
     decision: DecisionOutcome
     lifecycle_state: Literal["evaluated", "pending_approval", "approved", "denied", "executed"]
+    verification_status: Literal[
+        "not_applicable", "preconditions_passed", "verified", "violation"
+    ] = "not_applicable"
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     decision_response: DecisionResponse
