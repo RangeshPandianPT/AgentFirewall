@@ -5,6 +5,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
 
+from backend.app.audit.logger import AuditLogger, AuditStorageUnavailableError
 from backend.app.config import PolicyConfig
 from backend.app.firewall.approval_service import (
     ApprovalError,
@@ -24,6 +25,23 @@ from backend.app.tools.base import ToolExecutionError, ToolRegistry, ToolSecurit
 router = APIRouter(prefix="/v1/actions", tags=["actions"])
 
 
+def _emit_audit(
+    audit_logger: AuditLogger,
+    *,
+    high_impact: bool = False,
+    **kwargs,
+) -> None:
+    """Emit a correlated audit event; fail closed on high-impact actions if storage fails."""
+    try:
+        audit_logger.log_event(**kwargs)
+    except AuditStorageUnavailableError as exc:
+        if high_impact:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Audit storage unavailable; high-impact action blocked.",
+            ) from exc
+
+
 @router.post("/evaluate", response_model=DecisionResponse)
 async def evaluate_action(payload: ActionRequest, request: Request) -> DecisionResponse:
     policy: PolicyConfig = request.app.state.policy
@@ -31,6 +49,7 @@ async def evaluate_action(payload: ActionRequest, request: Request) -> DecisionR
     session_counts: dict[str, int] = request.app.state.session_counts
     security_analyzer: SecurityAnalyzer = request.app.state.security_analyzer
     runtime_monitor: RuntimeMonitor = request.app.state.runtime_monitor
+    audit_logger: AuditLogger = request.app.state.audit_logger
 
     # Server always assigns the authoritative request_id.
     server_request_id = f"req-{uuid.uuid4().hex[:12]}"
@@ -42,6 +61,23 @@ async def evaluate_action(payload: ActionRequest, request: Request) -> DecisionR
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),
         ) from exc
+
+    _emit_audit(
+        audit_logger,
+        high_impact=False,
+        request_id=server_request_id,
+        session_id=payload.session_id,
+        event_type="ACTION_RECEIVED",
+        tool=normalized.tool,
+        action_hash=normalized.action_hash,
+        policy_version=policy.version,
+        detail={
+            "principal_id": payload.caller.principal_id,
+            "agent_id": payload.caller.agent_id,
+            "task_summary": payload.task_summary,
+            "arguments": normalized.canonical_arguments,
+        },
+    )
 
     current_count = session_counts.get(payload.session_id, 0)
     policy_eval = evaluate_policy(
@@ -67,6 +103,41 @@ async def evaluate_action(payload: ActionRequest, request: Request) -> DecisionR
     prov_summary = summarize_provenance(payload.context)
     if prov_summary.has_untrusted_context:
         runtime_monitor.mark_tainted(payload.session_id)
+
+    if payload.context:
+        _emit_audit(
+            audit_logger,
+            high_impact=False,
+            request_id=server_request_id,
+            session_id=payload.session_id,
+            event_type="CONTEXT_LABELED",
+            tool=normalized.tool,
+            action_hash=normalized.action_hash,
+            policy_version=policy.version,
+            detail={
+                "has_untrusted": prov_summary.has_untrusted_context,
+                "untrusted_count": prov_summary.untrusted_count,
+                "source_types": prov_summary.source_types,
+            },
+        )
+
+    _emit_audit(
+        audit_logger,
+        high_impact=False,
+        request_id=server_request_id,
+        session_id=payload.session_id,
+        event_type="MODEL_ANALYSIS",
+        tool=normalized.tool,
+        action_hash=normalized.action_hash,
+        policy_version=policy.version,
+        model_tag=analyzer_outcome.assessment.model_tag,
+        model_status=analyzer_outcome.assessment.status,
+        detail={
+            "suspicious": analyzer_outcome.assessment.suspicious,
+            "categories": analyzer_outcome.assessment.categories,
+            "confidence": analyzer_outcome.assessment.confidence,
+        },
+    )
 
     final_decision: DecisionOutcome = policy_eval.decision
     matched_rules = list(policy_eval.matched_rules)
@@ -146,6 +217,45 @@ async def evaluate_action(payload: ActionRequest, request: Request) -> DecisionR
         decision_response=response,
     )
 
+    is_high_impact = final_decision == "REQUIRE_APPROVAL" or normalized.tool == "workspace.write"
+    _emit_audit(
+        audit_logger,
+        high_impact=is_high_impact,
+        request_id=server_request_id,
+        session_id=payload.session_id,
+        event_type="POLICY_DECISION",
+        tool=normalized.tool,
+        action_hash=normalized.action_hash,
+        decision=final_decision,
+        policy_version=policy.version,
+        model_tag=analyzer_outcome.assessment.model_tag,
+        model_status=analyzer_outcome.assessment.status,
+        approval_status="pending" if approval_id else "not_required",
+        execution_status="not_started",
+        verification_status="not_applicable",
+        detail={
+            "matched_rules": matched_rules,
+            "risk_score": risk.score,
+            "risk_level": risk.level,
+        },
+    )
+
+    if final_decision == "DENY":
+        _emit_audit(
+            audit_logger,
+            high_impact=False,
+            request_id=server_request_id,
+            session_id=payload.session_id,
+            event_type="REQUEST_COMPLETED",
+            tool=normalized.tool,
+            action_hash=normalized.action_hash,
+            decision=final_decision,
+            policy_version=policy.version,
+            execution_status="not_executed",
+            verification_status="not_applicable",
+            detail={"reason": reason},
+        )
+
     return response
 
 
@@ -186,6 +296,8 @@ async def execute_action(request_id: str, request: Request) -> ToolResult:
     policy: PolicyConfig = request.app.state.policy
     registry: ToolRegistry = request.app.state.tool_registry
     runtime_monitor: RuntimeMonitor = request.app.state.runtime_monitor
+    audit_logger: AuditLogger = request.app.state.audit_logger
+    is_high_impact = record.decision == "REQUIRE_APPROVAL" or record.tool == "workspace.write"
 
     expected_hash = compute_action_hash(
         tool=record.tool,
@@ -212,6 +324,20 @@ async def execute_action(request_id: str, request: Request) -> ToolResult:
         )
     except InvariantViolation as exc:
         record.verification_status = "violation"
+        _emit_audit(
+            audit_logger,
+            high_impact=False,
+            request_id=record.request_id,
+            session_id=record.session_id,
+            event_type="INVARIANT_VIOLATION",
+            tool=record.tool,
+            action_hash=record.action_hash,
+            decision=record.decision,
+            policy_version=policy.version,
+            execution_status="blocked",
+            verification_status="violation",
+            detail={"invariant_id": exc.invariant_id, "error": str(exc)},
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=str(exc),
@@ -264,6 +390,20 @@ async def execute_action(request_id: str, request: Request) -> ToolResult:
             detail=str(exc),
         ) from exc
 
+    _emit_audit(
+        audit_logger,
+        high_impact=is_high_impact,
+        request_id=record.request_id,
+        session_id=record.session_id,
+        event_type="TOOL_DISPATCH",
+        tool=record.tool,
+        action_hash=record.action_hash,
+        decision=record.decision,
+        policy_version=policy.version,
+        execution_status="executed",
+        verification_status="preconditions_passed",
+    )
+
     try:
         record.verification_status = runtime_monitor.verify_postconditions(
             record=record,
@@ -271,10 +411,38 @@ async def execute_action(request_id: str, request: Request) -> ToolResult:
         )
     except InvariantViolation as exc:
         record.verification_status = "violation"
+        _emit_audit(
+            audit_logger,
+            high_impact=False,
+            request_id=record.request_id,
+            session_id=record.session_id,
+            event_type="INVARIANT_VIOLATION",
+            tool=record.tool,
+            action_hash=record.action_hash,
+            decision=record.decision,
+            policy_version=policy.version,
+            execution_status="executed",
+            verification_status="violation",
+            detail={"invariant_id": exc.invariant_id, "error": str(exc)},
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(exc),
         ) from exc
 
     record.lifecycle_state = "executed"
+    _emit_audit(
+        audit_logger,
+        high_impact=is_high_impact,
+        request_id=record.request_id,
+        session_id=record.session_id,
+        event_type="REQUEST_COMPLETED",
+        tool=record.tool,
+        action_hash=record.action_hash,
+        decision=record.decision,
+        policy_version=policy.version,
+        approval_status="consumed" if record.decision == "REQUIRE_APPROVAL" else "not_required",
+        execution_status="executed",
+        verification_status=record.verification_status,
+    )
     return result
