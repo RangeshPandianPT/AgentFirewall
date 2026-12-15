@@ -28,6 +28,7 @@ def isolated_env(tmp_path: Path) -> tuple[TestClient, Path]:
         workspace_root=workspace,
         database_path=db_path,
         approval_db_path=tmp_path / "approval.db",
+        audit_db_path=tmp_path / "audit.db",
         enable_llm_analyzer=False,
     )
     app = create_app(settings)
