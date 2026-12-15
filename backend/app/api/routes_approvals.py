@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
+from backend.app.audit.logger import AuditLogger, AuditStorageUnavailableError
 from backend.app.firewall.approval_service import (
     ApprovalError,
     ApprovalExpiredError,
@@ -60,5 +61,28 @@ def decide_approval(
     action_record = action_store.get(updated.request_id)
     if action_record is not None:
         action_record.lifecycle_state = "approved" if updated.status == "approved" else "denied"
+
+    audit_logger: AuditLogger = request.app.state.audit_logger
+    try:
+        audit_logger.log_event(
+            request_id=updated.request_id,
+            session_id=updated.session_id,
+            event_type="APPROVAL_DECISION",
+            tool=updated.tool,
+            action_hash=updated.action_hash,
+            decision=action_record.decision if action_record else "REQUIRE_APPROVAL",
+            policy_version=updated.policy_version,
+            approval_status=updated.status,
+            detail={
+                "approval_id": updated.approval_id,
+                "approver_id": updated.approver_id,
+                "decision": payload.decision,
+            },
+        )
+    except AuditStorageUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Audit storage unavailable; approval state cannot be recorded.",
+        ) from exc
 
     return updated

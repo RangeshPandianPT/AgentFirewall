@@ -26,6 +26,7 @@ def approval_env(tmp_path: Path) -> tuple[TestClient, Path]:
             workspace_root=workspace,
             database_path=tmp_path / "mock.db",
             approval_db_path=tmp_path / "approval.db",
+            audit_db_path=tmp_path / "audit.db",
             approval_ttl_seconds=300,
             enable_llm_analyzer=False,
         )

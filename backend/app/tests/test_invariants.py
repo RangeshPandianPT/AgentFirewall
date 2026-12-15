@@ -238,6 +238,7 @@ tools:
             workspace_root=workspace,
             database_path=tmp_path / "db.sqlite",
             approval_db_path=tmp_path / "approval.db",
+            audit_db_path=tmp_path / "audit.db",
             enable_llm_analyzer=False,
         )
     )

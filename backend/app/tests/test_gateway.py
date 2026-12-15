@@ -17,6 +17,7 @@ def client(tmp_path: Path) -> TestClient:
             workspace_root=tmp_path / "ws",
             database_path=tmp_path / "db.sqlite",
             approval_db_path=tmp_path / "approval.db",
+            audit_db_path=tmp_path / "audit.db",
             enable_llm_analyzer=False,
         )
     )

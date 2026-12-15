@@ -8,6 +8,8 @@ from fastapi import FastAPI, Request
 
 from backend.app.api.routes_actions import router as actions_router
 from backend.app.api.routes_approvals import router as approvals_router
+from backend.app.api.routes_audit import router as audit_router
+from backend.app.audit.logger import AuditLogger
 from backend.app.config import PolicyConfig, Settings, load_and_validate_policy
 from backend.app.firewall.approval_service import ApprovalService
 from backend.app.firewall.runtime_monitor import RuntimeMonitor
@@ -50,6 +52,10 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             ttl_seconds=settings.approval_ttl_seconds,
         )
         runtime_monitor = RuntimeMonitor(workspace_root=settings.workspace_root)
+        audit_logger = AuditLogger(
+            settings.audit_db_path,
+            hmac_key=settings.audit_hmac_key,
+        )
 
         app.state.settings = settings
         app.state.policy = policy
@@ -57,6 +63,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         app.state.security_analyzer = security_analyzer
         app.state.approval_service = approval_service
         app.state.runtime_monitor = runtime_monitor
+        app.state.audit_logger = audit_logger
         app.state.action_store = {}
         app.state.session_counts = {}
         yield
@@ -70,6 +77,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
 
     app.include_router(actions_router)
     app.include_router(approvals_router)
+    app.include_router(audit_router)
 
     @app.get("/health", tags=["health"])
     async def health_check(request: Request) -> dict[str, Any]:

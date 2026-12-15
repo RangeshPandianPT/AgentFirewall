@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     workspace_root: Path = Path("./workspace")
     database_path: Path = Path("./workspace/mock_firewall.db")
     approval_db_path: Path = Path("./workspace/firewall_state.db")
+    audit_db_path: Path = Path("./workspace/audit_events.db")
     approval_ttl_seconds: int = 300
 
     ollama_base_url: str = "http://127.0.0.1:11434"
