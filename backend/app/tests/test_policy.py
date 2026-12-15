@@ -207,6 +207,7 @@ def test_gateway_returns_deny_on_path_traversal_and_enforces_determinism(tmp_pat
             workspace_root=tmp_path / "ws",
             database_path=tmp_path / "db.sqlite",
             approval_db_path=tmp_path / "approval.db",
+            audit_db_path=tmp_path / "audit.db",
             enable_llm_analyzer=False,
         )
     )
