@@ -307,6 +307,20 @@ async def execute_action(request_id: str, request: Request) -> ToolResult:
         policy_version=policy.version,
     )
     if expected_hash != record.action_hash:
+        _emit_audit(
+            audit_logger,
+            high_impact=False,
+            request_id=record.request_id,
+            session_id=record.session_id,
+            event_type="INVARIANT_VIOLATION",
+            tool=record.tool,
+            action_hash=record.action_hash,
+            decision=record.decision,
+            policy_version=policy.version,
+            execution_status="blocked",
+            verification_status="violation",
+            detail={"invariant_id": "INV-06", "error": "Action hash mismatch; execution aborted."},
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Action hash mismatch; execution aborted.",

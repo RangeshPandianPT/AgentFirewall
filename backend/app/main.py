@@ -66,7 +66,11 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         app.state.audit_logger = audit_logger
         app.state.action_store = {}
         app.state.session_counts = {}
-        yield
+        try:
+            yield
+        finally:
+            approval_service.engine.dispose()
+            audit_logger.engine.dispose()
 
     app = FastAPI(
         title="AI Agent Security Firewall",
