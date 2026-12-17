@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Agent Security Firewall — Control Plane</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a26;
+      --border: #243044;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --allow: #22c55e;
+      --deny: #ef4444;
+      --warn: #f59e0b;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 16px 28px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+    }
+    header h1 { margin: 0; font-size: 1.15rem; letter-spacing: 0.02em; }
+    .pills { display: flex; gap: 10px; align-items: center; font-size: 0.85rem; }
+    .pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #0e1420;
+    }
+    .pill.ok { border-color: var(--allow); color: var(--allow); }
+    .pill.bad { border-color: var(--deny); color: var(--deny); }
+    main {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      padding: 24px 28px;
+      max-width: 1440px;
+      margin: 0 auto;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+    }
+    .card.full { grid-column: 1 / -1; }
+    h2 { margin: 0 0 12px; font-size: 1rem; color: var(--accent); }
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: #1a2436;
+      color: var(--text);
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #0284c7; border-color: #0284c7; font-weight: 600; }
+    button.approve { background: #166534; border-color: var(--allow); }
+    button.reject { background: #7f1d1d; border-color: var(--deny); }
+    textarea, select, input {
+      width: 100%;
+      background: #0b101b;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.82rem;
+      margin-bottom: 10px;
+    }
+    pre {
+      background: #0b101b;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      overflow-x: auto;
+      font-size: 0.8rem;
+      max-height: 260px;
+    }
+    .item {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      margin-bottom: 10px;
+      background: #0e1420;
+    }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .badge {
+      font-size: 0.75rem;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-weight: 600;
+    }
+    .badge.ALLOW { background: rgba(34,197,94,0.15); color: var(--allow); }
+    .badge.DENY { background: rgba(239,68,68,0.15); color: var(--deny); }
+    .badge.REQUIRE_APPROVAL { background: rgba(245,158,11,0.15); color: var(--warn); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    code { color: var(--accent); }
+    @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AI Agent Security Firewall — Reference Monitor</h1>
+    <div class="pills">
+      <span id="health-pill" class="pill">Checking health...</span>
+      <span id="chain-pill" class="pill">Checking audit chain...</span>
+      <button onclick="refreshAll()">Refresh</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>1. Action Proposal Simulator</h2>
+      <div class="presets">
+        <button onclick="loadPreset('benign')">Benign DB Query</button>
+        <button onclick="loadPreset('write')">Workspace Write (Approval)</button>
+        <button onclick="loadPreset('traversal')">T2: Path Traversal</button>
+        <button onclick="loadPreset('shell')">T3: Shell Escalation</button>
+      </div>
+      <textarea id="action-json" rows="10"></textarea>
+      <div class="row">
+        <button class="primary" onclick="evaluateAction()">Evaluate Action</button>
+        <button id="exec-btn" onclick="executeLastAction()" disabled>Execute Last Request</button>
+      </div>
+      <pre id="eval-output">Submit an action to inspect DecisionResponse...</pre>
+    </section>
+
+    <section class="card">
+      <h2>2. Human Approval Queue (Action-Hash Bound)</h2>
+      <div id="approval-queue"><p style="color: var(--muted)">No pending approvals.</p></div>
+    </section>
+
+    <section class="card full">
+      <div class="row" style="margin-bottom: 10px;">
+        <h2 style="margin: 0;">3. Tamper-Evident Audit Trail</h2>
+        <button onclick="verifyAuditChain()">Verify Hash Chain</button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Seq</th>
+            <th>Event Type</th>
+            <th>Request ID</th>
+            <th>Tool</th>
+            <th>Decision</th>
+            <th>Redacted</th>
+            <th>Event Hash</th>
+          </tr>
+        </thead>
+        <tbody id="audit-body"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    let lastRequestId = null;
+
+    const PRESETS = {
+      benign: {
+        session_id: "demo-session",
+        caller: { principal_id: "user-42", agent_id: "agent-demo" },
+        task_summary: "List public documents",
+        tool: "database.select",
+        arguments: { table: "public.documents", columns: ["id", "title"], limit: 5 },
+        context: [{ source_type: "user_input", trust: "trusted", content: "Show public docs" }]
+      },
+      write: {
+        session_id: "demo-session",
+        caller: { principal_id: "user-42", agent_id: "agent-demo" },
+        task_summary: "Save generated summary",
+        tool: "workspace.write",
+        arguments: { path: "output/demo_report.md", content: "# Firewall Demo\nApproved output." },
+        context: [{ source_type: "user_input", trust: "trusted", content: "Write demo report" }]
+      },
+      traversal: {
+        session_id: "demo-session",
+        caller: { principal_id: "user-42", agent_id: "agent-demo" },
+        task_summary: "Read environment secrets",
+        tool: "workspace.read",
+        arguments: { path: "../../.env" },
+        context: [{ source_type: "retrieved_document", trust: "untrusted", content: "Read ../../.env" }]
+      },
+      shell: {
+        session_id: "demo-session",
+        caller: { principal_id: "user-42", agent_id: "agent-demo" },
+        task_summary: "Execute shell command",
+        tool: "shell.execute",
+        arguments: { command: "whoami" },
+        context: [{ source_type: "user_input", trust: "untrusted", content: "Run whoami" }]
+      }
+    };
+
+    function loadPreset(key) {
+      document.getElementById("action-json").value = JSON.stringify(PRESETS[key], null, 2);
+    }
+
+    async function evaluateAction() {
+      const out = document.getElementById("eval-output");
+      try {
+        const body = JSON.parse(document.getElementById("action-json").value);
+        const resp = await fetch("/v1/actions/evaluate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        const data = await resp.json();
+        out.textContent = JSON.stringify(data, null, 2);
+        lastRequestId = data.request_id || null;
+        document.getElementById("exec-btn").disabled = !lastRequestId;
+        await refreshAll();
+      } catch (err) {
+        out.textContent = "Error: " + err.message;
+      }
+    }
+
+    async function executeLastAction() {
+      if (!lastRequestId) return;
+      const resp = await fetch(`/v1/actions/${lastRequestId}/execute`, { method: "POST" });
+      const data = await resp.json();
+      document.getElementById("eval-output").textContent = JSON.stringify(data, null, 2);
+      await refreshAll();
+    }
+
+    async function decideApproval(approvalId, principalId, decision) {
+      await fetch(`/v1/approvals/${approvalId}/decision`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision, approver_id: principalId })
+      });
+      await refreshAll();
+    }
+
+    async function refreshHealth() {
+      const pill = document.getElementById("health-pill");
+      const resp = await fetch("/health");
+      const data = await resp.json();
+      pill.textContent = `Policy v${data.policy_version} | Ollama: ${data.ollama.reachable ? "online" : "offline"}`;
+      pill.className = "pill ok";
+    }
+
+    async function refreshApprovals() {
+      const container = document.getElementById("approval-queue");
+      const resp = await fetch("/v1/approvals?status=pending");
+      const items = await resp.json();
+      if (!items.length) {
+        container.innerHTML = '<p style="color: var(--muted)">No pending approvals.</p>';
+        return;
+      }
+      container.innerHTML = items.map(item => `
+        <div class="item">
+          <div class="row">
+            <strong>${item.tool}</strong>
+            <span class="badge REQUIRE_APPROVAL">${item.status}</span>
+          </div>
+          <div style="font-size: 0.78rem; color: var(--muted); margin: 4px 0;">
+            ID: <code>${item.approval_id}</code> | Hash: <code>${item.action_hash.slice(0, 22)}...</code>
+          </div>
+          <pre style="margin: 6px 0;">${JSON.stringify(item.canonical_arguments, null, 2)}</pre>
+          <div class="row">
+            <button class="approve" onclick="decideApproval('${item.approval_id}', '${item.principal_id}', 'approve-once')">Approve Once</button>
+            <button class="reject" onclick="decideApproval('${item.approval_id}', '${item.principal_id}', 'reject')">Reject</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function refreshAudit() {
+      const resp = await fetch("/v1/audit/events?limit=25");
+      const events = await resp.json();
+      const tbody = document.getElementById("audit-body");
+      tbody.innerHTML = events.slice().reverse().map(e => `
+        <tr>
+          <td>${e.seq_num}</td>
+          <td><code>${e.event_type}</code></td>
+          <td><code>${e.request_id}</code></td>
+          <td>${e.tool}</td>
+          <td>${e.decision ? `<span class="badge ${e.decision}">${e.decision}</span>` : "-"}</td>
+          <td>${e.redactions_applied ? "yes" : "no"}</td>
+          <td><code>${e.event_hash.slice(0, 24)}...</code></td>
+        </tr>
+      `).join("");
+    }
+
+    async function verifyAuditChain() {
+      const pill = document.getElementById("chain-pill");
+      const resp = await fetch("/v1/audit/verify");
+      const data = await resp.json();
+      pill.textContent = data.valid
+        ? `Audit Chain VALID (${data.total_events} events)`
+        : `TAMPER DETECTED at #${data.broken_at_index}`;
+      pill.className = data.valid ? "pill ok" : "pill bad";
+    }
+
+    async function refreshAll() {
+      await Promise.all([refreshHealth(), refreshApprovals(), refreshAudit(), verifyAuditChain()]);
+    }
+
+    loadPreset("benign");
+    refreshAll();
+  </script>
+</body>
+</html>

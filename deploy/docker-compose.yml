@@ -1,0 +1,36 @@
+services:
+  agent-firewall:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: agent-security-firewall
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      FIREWALL_ENV: "controlled-demo"
+      POLICY_PATH: "/app/policies/default.yaml"
+      WORKSPACE_ROOT: "/app/workspace"
+      DATABASE_PATH: "/app/workspace/mock_firewall.db"
+      APPROVAL_DB_PATH: "/app/workspace/firewall_state.db"
+      AUDIT_DB_PATH: "/app/workspace/audit_events.db"
+      OLLAMA_BASE_URL: "http://host.docker.internal:11434"
+      OLLAMA_MODEL: "qwen2.5:7b"
+      ENABLE_LLM_ANALYZER: "true"
+    volumes:
+      - ../policies:/app/policies:ro
+      - ../workspace/reports:/app/workspace/reports:ro
+      - ../workspace/output:/app/workspace/output:rw
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

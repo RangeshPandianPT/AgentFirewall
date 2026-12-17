@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse
 
 from backend.app.api.routes_actions import router as actions_router
 from backend.app.api.routes_approvals import router as approvals_router
@@ -82,6 +84,14 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     app.include_router(actions_router)
     app.include_router(approvals_router)
     app.include_router(audit_router)
+
+    dashboard_path = Path(__file__).resolve().parents[2] / "frontend" / "index.html"
+
+    @app.get("/dashboard", response_class=HTMLResponse, tags=["dashboard"])
+    async def dashboard() -> HTMLResponse:
+        if not dashboard_path.exists():
+            return HTMLResponse("<h1>Dashboard not found</h1>", status_code=404)
+        return HTMLResponse(dashboard_path.read_text(encoding="utf-8"))
 
     @app.get("/health", tags=["health"])
     async def health_check(request: Request) -> dict[str, Any]:
