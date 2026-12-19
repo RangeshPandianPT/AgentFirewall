@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, status
 
 from backend.app.audit.logger import AuditLogger, AuditStorageUnavailableError
-from backend.app.config import PolicyConfig
+from backend.app.config import PolicyConfig, Settings
 from backend.app.firewall.approval_service import (
     ApprovalError,
     ApprovalNotFoundError,
@@ -460,3 +460,27 @@ async def execute_action(request_id: str, request: Request) -> ToolResult:
         verification_status=record.verification_status,
     )
     return result
+
+
+@router.post("/{request_id}/simulate-tamper")
+def simulate_t9_argument_tamper(request_id: str, request: Request) -> dict[str, str]:
+    """Development-only demo helper to simulate post-approval argument tampering (T9/INV-06)."""
+    settings: Settings = request.app.state.settings
+    if settings.firewall_env != "development":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tamper simulation is disabled outside development mode.",
+        )
+    action_store: dict[str, ActionStateRecord] = request.app.state.action_store
+    record = action_store.get(request_id)
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Action request '{request_id}' not found.",
+        )
+    record.canonical_arguments["__tampered_demo__"] = "injected-after-approval"
+    return {
+        "status": "tampered_in_memory",
+        "request_id": request_id,
+        "detail": "Arguments mutated after evaluation; calling /execute will now trigger INV-06.",
+    }

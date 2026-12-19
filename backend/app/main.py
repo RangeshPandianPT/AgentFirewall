@@ -44,9 +44,20 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             timeout_seconds=settings.ollama_timeout_seconds,
             max_concurrency=settings.ollama_max_concurrency,
         )
+        triage_client = (
+            OllamaClient(
+                base_url=settings.ollama_base_url,
+                model=settings.ollama_triage_model,
+                timeout_seconds=settings.ollama_timeout_seconds,
+                max_concurrency=settings.ollama_max_concurrency,
+            )
+            if settings.enable_triage_cascade
+            else None
+        )
         security_analyzer = SecurityAnalyzer(
             ollama_client,
             enabled=settings.enable_llm_analyzer,
+            triage_client=triage_client,
         )
 
         approval_service = ApprovalService(

@@ -68,6 +68,17 @@ class RuntimeMonitor:
     def get_violations(self) -> list[InvariantViolationEvent]:
         return list(self._violations)
 
+    def list_sessions(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "session_id": s.session_id,
+                "action_count": s.action_count,
+                "tainted_by_untrusted_read": s.tainted_by_untrusted_read,
+                "tools_executed": list(s.tools_executed),
+            }
+            for s in self._sessions.values()
+        ]
+
     def _record_violation(
         self,
         *,
