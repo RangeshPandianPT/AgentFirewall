@@ -272,15 +272,15 @@ ai-agent-security-firewall/
 ### Phase 9: Hardening, Isolation, UI Dashboard & Packaging
 **Goal:** Package the prototype for safe demonstration, independent artifact evaluation, and patent prototype inspection.
 
-- **Tasks:**
-  1. **Container & OS Isolation (`deploy/`):**
-     - Package FastAPI firewall and tool adapters in Docker with non-root low-privilege user, read-only mount for source workspace, separate writable mount for `output/`, disabled network egress for non-network tools, and CPU/memory/timeout limits.
-  2. **Optional React Dashboard (`frontend/`):**
-     - Live view of pending `REQUIRE_APPROVAL` queue (showing exact tool, canonical args, risk score, Qwen evidence spans, and Approve-Once/Reject buttons) + Audit Trail & Hash-Chain Verifier view.
-  3. **Reproducibility & Artifact Evaluation Bundle:**
-     - One-command setup and benchmark script in `README.md` so any reviewer or patent examiner can reproduce results locally.
-- **Exit Criteria:**
-  - Clean clone + `README.md` instructions run end-to-end demo and benchmark suite without manual code edits.
+      - **Tasks:**
+        1. **Container & OS Isolation (`deploy/`):**
+          - Package FastAPI firewall and tool adapters in Docker with non-root low-privilege user, read-only mount for source workspace, separate writable mount for `output/`, disabled network egress for non-network tools, and CPU/memory/timeout limits.
+        2. **Optional React Dashboard (`frontend/`):**
+          - Live view of pending `REQUIRE_APPROVAL` queue (showing exact tool, canonical args, risk score, Qwen evidence spans, and Approve-Once/Reject buttons) + Audit Trail  & Hash-Chain Verifier view.
+        3. **Reproducibility & Artifact Evaluation Bundle:**
+          - One-command setup and benchmark script in `README.md` so any reviewer or patent examiner can reproduce results locally.
+      - **Exit Criteria:**
+        - Clean clone + `README.md` instructions run end-to-end demo and benchmark suite without manual code edits.
 
 ---
 
