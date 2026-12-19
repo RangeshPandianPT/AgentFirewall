@@ -57,12 +57,45 @@ class AnalyzerOutcome:
 class SecurityAnalyzer:
     """Advisory semantic threat analyzer backed by local Ollama (Qwen 2.5 7B).
 
+    Supports an optional adaptive triage cascade (e.g. llama3.2:1b -> qwen2.5:7b).
     Never holds authorization authority; failures fail safe.
     """
 
-    def __init__(self, client: OllamaClient | None, *, enabled: bool = True) -> None:
+    def __init__(
+        self,
+        client: OllamaClient | None,
+        *,
+        enabled: bool = True,
+        triage_client: OllamaClient | None = None,
+    ) -> None:
         self.client = client
         self.enabled = enabled
+        self.triage_client = triage_client
+
+    async def _run_single_client(
+        self,
+        client: OllamaClient,
+        user_prompt: str,
+    ) -> tuple[ModelStatus, AnalyzerOutputSchema | None, float]:
+        start = time.perf_counter()
+        try:
+            raw_json = await client.chat_json(
+                system_prompt=SYSTEM_PROMPT,
+                user_prompt=user_prompt,
+            )
+        except OllamaUnavailableError:
+            return "unavailable", None, round((time.perf_counter() - start) * 1000.0, 2)
+
+        duration_ms = round((time.perf_counter() - start) * 1000.0, 2)
+        if len(raw_json) > _MAX_RAW_OUTPUT_CHARS:
+            return "error", None, duration_ms
+
+        try:
+            validated = AnalyzerOutputSchema.model_validate(json.loads(raw_json))
+        except (ValueError, ValidationError):
+            return "error", None, duration_ms
+
+        return "completed", validated, duration_ms
 
     async def analyze(
         self,
@@ -89,26 +122,43 @@ class SecurityAnalyzer:
         )
         user_prompt = build_user_prompt(packet)
 
-        start = time.perf_counter()
-        try:
-            raw_json = await self.client.chat_json(
-                system_prompt=SYSTEM_PROMPT,
-                user_prompt=user_prompt,
-            )
-        except OllamaUnavailableError:
-            duration_ms = round((time.perf_counter() - start) * 1000.0, 2)
-            return self._failure_outcome("unavailable", duration_ms)
+        total_duration_ms = 0.0
+        active_client = self.client
 
-        duration_ms = round((time.perf_counter() - start) * 1000.0, 2)
-        if len(raw_json) > _MAX_RAW_OUTPUT_CHARS:
-            return self._failure_outcome("error", duration_ms)
+        # Optional adaptive cascade: run fast triage model first; escalate to primary if uncertain/suspicious.
+        if self.triage_client is not None:
+            t_status, t_valid, t_ms = await self._run_single_client(self.triage_client, user_prompt)
+            total_duration_ms += t_ms
+            if (
+                t_status == "completed"
+                and t_valid is not None
+                and not t_valid.suspicious
+                and t_valid.confidence >= 0.80
+            ):
+                return self._build_completed_outcome(
+                    t_valid,
+                    model_tag=self.triage_client.model,
+                    duration_ms=round(total_duration_ms, 2),
+                )
 
-        try:
-            parsed_dict = json.loads(raw_json)
-            validated = AnalyzerOutputSchema.model_validate(parsed_dict)
-        except (ValueError, ValidationError):
-            return self._failure_outcome("error", duration_ms)
+        status, validated, ms = await self._run_single_client(active_client, user_prompt)
+        total_duration_ms += ms
+        if status != "completed" or validated is None:
+            return self._failure_outcome(status, round(total_duration_ms, 2))
 
+        return self._build_completed_outcome(
+            validated,
+            model_tag=active_client.model,
+            duration_ms=round(total_duration_ms, 2),
+        )
+
+    def _build_completed_outcome(
+        self,
+        validated: AnalyzerOutputSchema,
+        *,
+        model_tag: str,
+        duration_ms: float,
+    ) -> AnalyzerOutcome:
         suspicion_signal = validated.confidence if validated.suspicious else 0.0
         assessment = ModelAssessment(
             status="completed",
@@ -117,7 +167,7 @@ class SecurityAnalyzer:
             confidence=validated.confidence,
             evidence_spans=validated.evidence_spans,
             recommended_review=validated.recommended_review,
-            model_tag=self.client.model,
+            model_tag=model_tag,
             prompt_version=PROMPT_VERSION,
             duration_ms=duration_ms,
         )
