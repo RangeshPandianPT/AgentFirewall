@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Query, Request
 
 from backend.app.audit.logger import AuditLogger
+from backend.app.firewall.runtime_monitor import RuntimeMonitor
 from backend.app.schemas.audit import AuditChainVerificationResponse, AuditEvent
 
 router = APIRouter(prefix="/v1/audit", tags=["audit"])
@@ -33,3 +36,12 @@ def list_audit_events(
 def verify_audit_integrity(request: Request) -> AuditChainVerificationResponse:
     audit_logger: AuditLogger = request.app.state.audit_logger
     return audit_logger.verify_integrity()
+
+
+@router.get("/sessions", tags=["runtime"])
+def list_runtime_sessions(request: Request) -> dict[str, Any]:
+    runtime_monitor: RuntimeMonitor = request.app.state.runtime_monitor
+    return {
+        "sessions": runtime_monitor.list_sessions(),
+        "violations": [v.model_dump(mode="json") for v in runtime_monitor.get_violations()],
+    }
