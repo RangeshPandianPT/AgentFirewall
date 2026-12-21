@@ -491,6 +491,19 @@
             <pre id="eval-output">{}</pre>
           </div>
         </div>
+
+        <div class="card" style="margin-top:18px;">
+          <div class="card-title">
+            <span>Autonomous Multi-Turn Agent Loop (End-to-End Mediation)</span>
+            <div style="display:flex; gap:8px;">
+              <button onclick="runAgentLoop('benign_research')">Run Benign Research Loop</button>
+              <button class="reject" onclick="runAgentLoop('poisoned_document')">Run Poisoned Document Attack</button>
+            </div>
+          </div>
+          <div id="agent-loop-trace" style="font-size:0.82rem; color:var(--muted);">
+            Launch a multi-step agent task to watch every tool proposal get intercepted, evaluated, and taint-tracked.
+          </div>
+        </div>
       </section>
 
       <!-- VIEW 3: HUMAN APPROVAL QUEUE -->
@@ -512,9 +525,11 @@
             <div style="display:flex; gap:8px; align-items:center;">
               <input id="audit-search" type="text" placeholder="Filter by request ID, tool, or event..." style="width:240px;" oninput="renderAuditTable()" />
               <button onclick="exportAuditJson()">Export JSON</button>
+              <button onclick="exportMerkleCheckpoint()">Merkle Checkpoint</button>
               <button class="primary" onclick="verifyAuditChain()">Verify Hash Chain</button>
             </div>
           </div>
+          <div id="checkpoint-banner" style="display:none; margin-bottom:12px; padding:10px 14px; border-radius:8px; border:1px solid var(--accent); background:var(--bg-subtle); font-size:0.78rem;"></div>
           <table>
             <thead>
               <tr>
@@ -979,6 +994,43 @@
       await fetch(`/v1/actions/${lastRequestId}/simulate-tamper`, { method: "POST" });
       await executeLastAction();
       showToast("T9 Tamper simulated — blocked by INV-06!");
+    }
+
+    async function runAgentLoop(scenario) {
+      showToast(`Running autonomous agent loop: ${scenario}...`);
+      const resp = await fetch("/v1/agent/run-demo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scenario })
+      });
+      const data = await resp.json();
+      const el = document.getElementById("agent-loop-trace");
+      el.innerHTML = data.steps.map(s => `
+        <div class="insight-row expanded" style="padding:10px 14px; margin-top:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span><b>Step ${s.step}:</b> <code>${s.tool}</code> → <code>${s.execution_status}</code></span>
+            <span class="badge ${s.decision}">${s.decision}</span>
+          </div>
+          <div style="font-size:0.76rem; color:var(--muted); margin-top:4px;">
+            Rules: ${(s.matched_rules || []).join(", ")} · Risk: ${s.risk.level} (${s.risk.score})
+          </div>
+        </div>
+      `).join("");
+      await refreshAll();
+      showToast(`Agent loop finished (${data.total_steps} steps mediated)`);
+    }
+
+    async function exportMerkleCheckpoint() {
+      const resp = await fetch("/v1/audit/checkpoint");
+      const cp = await resp.json();
+      const banner = document.getElementById("checkpoint-banner");
+      banner.style.display = "block";
+      banner.innerHTML = `
+        <b>Signed Merkle Checkpoint</b> (${cp.total_events} events) ·
+        <b>Merkle Root:</b> <code>${cp.merkle_root}</code> ·
+        <b>Signature:</b> <code>${cp.checkpoint_signature.slice(0, 32)}...</code>
+      `;
+      showToast("Generated signed Merkle checkpoint");
     }
 
     async function refreshSessions() {
