@@ -10,6 +10,7 @@ from sqlmodel import Field, Session, SQLModel, create_engine, select
 
 from backend.app.audit.hash_chain import (
     GENESIS_HASH,
+    build_signed_checkpoint,
     compute_event_hash,
     verify_audit_chain,
 )
@@ -238,3 +239,11 @@ class AuditLogger:
             ).all()
             events = [_row_to_event(r) for r in rows]
             return verify_audit_chain(events, hmac_key=self.hmac_key)
+
+    def export_signed_checkpoint(self) -> dict[str, Any]:
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(AuditEventDB).order_by(AuditEventDB.seq_num.asc())
+            ).all()
+            events = [_row_to_event(r) for r in rows]
+            return build_signed_checkpoint(events, hmac_key=self.hmac_key)
