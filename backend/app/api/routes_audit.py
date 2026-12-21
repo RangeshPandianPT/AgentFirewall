@@ -38,6 +38,13 @@ def verify_audit_integrity(request: Request) -> AuditChainVerificationResponse:
     return audit_logger.verify_integrity()
 
 
+@router.get("/checkpoint")
+def get_signed_checkpoint(request: Request) -> dict[str, Any]:
+    """Export a signed Merkle-root checkpoint for external audit anchoring."""
+    audit_logger: AuditLogger = request.app.state.audit_logger
+    return audit_logger.export_signed_checkpoint()
+
+
 @router.get("/sessions", tags=["runtime"])
 def list_runtime_sessions(request: Request) -> dict[str, Any]:
     runtime_monitor: RuntimeMonitor = request.app.state.runtime_monitor

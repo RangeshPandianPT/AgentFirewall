@@ -103,3 +103,47 @@ def verify_audit_chain(
         expected_prev = event.event_hash
 
     return AuditChainVerificationResponse(valid=True, total_events=len(events))
+
+
+def compute_merkle_root(hashes: list[str]) -> str:
+    """Compute a SHA-256 Merkle root over a list of audit event hashes."""
+    if not hashes:
+        return GENESIS_HASH
+    layer = [h.encode("utf-8") for h in hashes]
+    while len(layer) > 1:
+        if len(layer) % 2 == 1:
+            layer.append(layer[-1])
+        next_layer: list[bytes] = []
+        for i in range(0, len(layer), 2):
+            combined = layer[i] + b"|" + layer[i + 1]
+            next_layer.append(hashlib.sha256(combined).hexdigest().encode("utf-8"))
+        layer = next_layer
+    return f"sha256:{layer[0].decode('utf-8')}"
+
+
+def build_signed_checkpoint(
+    events: list[AuditEvent],
+    *,
+    hmac_key: str | None = None,
+) -> dict[str, Any]:
+    """Build a signed Merkle checkpoint for external tamper-evident anchoring."""
+    from datetime import datetime, timezone
+
+    hashes = [e.event_hash for e in events]
+    merkle_root = compute_merkle_root(hashes)
+    head_hash = hashes[-1] if hashes else GENESIS_HASH
+    generated_at = datetime.now(timezone.utc).isoformat()
+    body = {
+        "total_events": len(events),
+        "head_event_hash": head_hash,
+        "merkle_root": merkle_root,
+        "generated_at": generated_at,
+    }
+    encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if hmac_key:
+        sig = hmac.new(hmac_key.encode("utf-8"), encoded, hashlib.sha256).hexdigest()
+        signature = f"hmac-sha256:{sig}"
+    else:
+        signature = f"sha256:{hashlib.sha256(encoded).hexdigest()}"
+
+    return {**body, "checkpoint_signature": signature}

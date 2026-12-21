@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 
 from backend.app.api.routes_actions import router as actions_router
+from backend.app.api.routes_agent import router as agent_router
 from backend.app.api.routes_approvals import router as approvals_router
 from backend.app.api.routes_audit import router as audit_router
 from backend.app.audit.logger import AuditLogger
@@ -93,6 +94,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     )
 
     app.include_router(actions_router)
+    app.include_router(agent_router)
     app.include_router(approvals_router)
     app.include_router(audit_router)
 
