@@ -32,6 +32,10 @@ TOOL_ARGUMENT_SCHEMAS: dict[str, dict[str, set[str]]] = {
         "required": {"table", "values"},
         "optional": {"where"},
     },
+    "browser.fetch": {
+        "required": {"url"},
+        "optional": set(),
+    },
     "shell.execute": {
         "required": {"command"},
         "optional": set(),
