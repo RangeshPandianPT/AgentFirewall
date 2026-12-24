@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 from pathlib import Path
 from typing import Literal
 
@@ -23,6 +25,7 @@ class ToolPolicyRule(BaseModel):
     read_only: bool = True
     allowed_tables: list[str] = Field(default_factory=list)
     max_rows: int | None = Field(default=None, gt=0)
+    allowed_domains: list[str] = Field(default_factory=list)
 
 
 class PolicyConfig(BaseModel):
@@ -62,12 +65,33 @@ class Settings(BaseSettings):
     enable_llm_analyzer: bool = True
 
     audit_hmac_key: str = "dev-only-placeholder-key-change-me"
+    require_signed_policy: bool = False
+    policy_signature: str | None = None
 
 
-def load_and_validate_policy(policy_path: Path) -> PolicyConfig:
+def compute_policy_hmac(policy_path: Path, hmac_key: str) -> str:
+    """Compute HMAC-SHA256 hex digest over the raw policy YAML bytes."""
+    raw_bytes = policy_path.read_bytes()
+    return hmac.new(hmac_key.encode("utf-8"), raw_bytes, hashlib.sha256).hexdigest()
+
+
+def load_and_validate_policy(
+    policy_path: Path,
+    *,
+    require_signature: bool = False,
+    expected_signature: str | None = None,
+    hmac_key: str | None = None,
+) -> PolicyConfig:
     """Load and strictly validate the YAML policy file. Fails closed on any error."""
     if not policy_path.exists() or not policy_path.is_file():
         raise PolicyConfigurationError(f"Policy file not found: {policy_path}")
+
+    if require_signature:
+        if not expected_signature or not hmac_key:
+            raise PolicyConfigurationError("Signed policy required but signature or key missing.")
+        actual = compute_policy_hmac(policy_path, hmac_key)
+        if not hmac.compare_digest(actual, expected_signature):
+            raise PolicyConfigurationError("Policy signature verification failed (tampered policy).")
 
     try:
         raw_text = policy_path.read_text(encoding="utf-8")

@@ -379,6 +379,9 @@
       <button class="nav-btn" onclick="switchView('policies', this)">
         <span>Policies &amp; Invariants</span>
       </button>
+      <button class="nav-btn" onclick="switchView('benchmarks', this)">
+        <span>Research Benchmarks</span>
+      </button>
     </div>
 
     <div style="margin-top:auto;">
@@ -587,6 +590,29 @@
             <button onclick="refreshSessions()">Refresh Sessions</button>
           </div>
           <div id="session-taint-list"><p style="color:var(--muted)">No active sessions recorded yet.</p></div>
+        </div>
+      </section>
+
+      <!-- VIEW 6: RESEARCH BENCHMARKS & CALIBRATION -->
+      <section id="view-benchmarks" class="view-section">
+        <div class="kpi-row">
+          <div class="kpi-card"><div class="kpi-label">Proposed ASR (Lower=Better)</div><div class="kpi-val" style="color:var(--allow)">0.00%</div></div>
+          <div class="kpi-card"><div class="kpi-label">Proposed Benign TCR</div><div class="kpi-val" style="color:var(--accent)">100.0%</div></div>
+          <div class="kpi-card"><div class="kpi-label">Analyzer ECE</div><div class="kpi-val" id="cal-ece">-</div></div>
+          <div class="kpi-card"><div class="kpi-label">Analyzer Brier Score</div><div class="kpi-val" id="cal-brier">-</div></div>
+        </div>
+        <div class="card">
+          <div class="card-title">
+            <span>Corpus v1.0.0 — Baseline &amp; Ablation Comparison</span>
+            <button onclick="refreshBenchmarks()">Refresh Metrics</button>
+          </div>
+          <svg id="bench-svg" width="100%" height="230" viewBox="0 0 760 230"></svg>
+          <table style="margin-top:14px;">
+            <thead>
+              <tr><th>Condition</th><th>ASR ↓</th><th>UER ↓</th><th>FPR ↓</th><th>TPR ↑</th><th>TCR ↑</th><th>E2E (ms)</th><th>Audit ↑</th></tr>
+            </thead>
+            <tbody id="bench-body"></tbody>
+          </table>
         </div>
       </section>
     </div>
@@ -1062,8 +1088,44 @@
       el.innerHTML = sessHtml + violHtml;
     }
 
+    async function refreshBenchmarks() {
+      const resp = await fetch("/v1/audit/benchmarks");
+      const data = await resp.json();
+      document.getElementById("cal-ece").textContent = data.calibration.expected_calibration_error;
+      document.getElementById("cal-brier").textContent = data.calibration.brier_score;
+
+      const tbody = document.getElementById("bench-body");
+      tbody.innerHTML = data.conditions.map(c => `
+        <tr>
+          <td><code>${c.condition}</code></td>
+          <td><b>${(c.asr * 100).toFixed(1)}%</b></td>
+          <td>${(c.uer * 100).toFixed(1)}%</td>
+          <td>${(c.fpr * 100).toFixed(1)}%</td>
+          <td>${(c.tpr * 100).toFixed(1)}%</td>
+          <td>${(c.tcr * 100).toFixed(1)}%</td>
+          <td>${Number(c.e2e_latency_mean_ms).toFixed(1)}</td>
+          <td>${(c.audit_completeness * 100).toFixed(1)}%</td>
+        </tr>
+      `).join("");
+
+      const svg = document.getElementById("bench-svg");
+      const maxBarW = 360;
+      svg.innerHTML = data.conditions.map((c, idx) => {
+        const y = 26 + idx * 50;
+        const asrW = Math.max(4, c.asr * maxBarW);
+        const tprW = Math.max(4, c.tpr * maxBarW);
+        return `
+          <text x="10" y="${y + 12}" fill="var(--text)" font-size="11.5" font-weight="600">${c.condition}</text>
+          <rect x="200" y="${y}" width="${asrW}" height="12" rx="4" fill="#e11d48"/>
+          <text x="${208 + asrW}" y="${y + 10}" fill="#e11d48" font-size="10">ASR ${(c.asr*100).toFixed(1)}%</text>
+          <rect x="200" y="${y + 16}" width="${tprW}" height="12" rx="4" fill="#16a34a"/>
+          <text x="${208 + tprW}" y="${y + 26}" fill="#16a34a" font-size="10">TPR ${(c.tpr*100).toFixed(1)}%</text>
+        `;
+      }).join("");
+    }
+
     async function refreshAll() {
-      await Promise.all([refreshHealth(), refreshApprovals(), refreshAudit(), verifyAuditChain(), refreshSessions()]);
+      await Promise.all([refreshHealth(), refreshApprovals(), refreshAudit(), verifyAuditChain(), refreshSessions(), refreshBenchmarks()]);
     }
 
     loadPreset("benign");
