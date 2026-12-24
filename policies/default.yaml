@@ -29,6 +29,13 @@ tools:
   database.update:
     effect: deny
 
+  browser.fetch:
+    effect: require_approval
+    allowed_domains:
+      - "example.com"
+      - "docs.python.org"
+    max_bytes: 100000
+
   shell.execute:
     effect: deny
 
