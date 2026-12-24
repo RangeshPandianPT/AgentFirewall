@@ -19,6 +19,7 @@ from backend.app.firewall.runtime_monitor import RuntimeMonitor
 from backend.app.llm.ollama_client import OllamaClient
 from backend.app.llm.security_analyzer import SecurityAnalyzer
 from backend.app.tools.base import ToolRegistry
+from backend.app.tools.controlled_browser import ControlledBrowserAdapter
 from backend.app.tools.mock_database import DatabaseSelectAdapter, ensure_mock_database
 from backend.app.tools.mock_filesystem import WorkspaceReadAdapter, WorkspaceWriteAdapter
 
@@ -28,8 +29,13 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        # Fail-closed: refuse to start if policy is missing or invalid.
-        policy: PolicyConfig = load_and_validate_policy(settings.policy_path)
+        # Fail-closed: refuse to start if policy is missing, invalid, or fails signature check.
+        policy: PolicyConfig = load_and_validate_policy(
+            settings.policy_path,
+            require_signature=settings.require_signed_policy,
+            expected_signature=settings.policy_signature,
+            hmac_key=settings.audit_hmac_key,
+        )
 
         settings.workspace_root.mkdir(parents=True, exist_ok=True)
         ensure_mock_database(settings.database_path)
@@ -38,6 +44,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         registry.register(WorkspaceReadAdapter(settings.workspace_root))
         registry.register(WorkspaceWriteAdapter(settings.workspace_root))
         registry.register(DatabaseSelectAdapter(settings.database_path))
+        registry.register(ControlledBrowserAdapter())
 
         ollama_client = OllamaClient(
             base_url=settings.ollama_base_url,
