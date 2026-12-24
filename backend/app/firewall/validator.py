@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import ipaddress
 import posixpath
 import re
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import urlparse
 
 from backend.app.config import ToolPolicyRule
 
@@ -105,10 +107,49 @@ def _validate_database_select(args: dict[str, Any], rule: ToolPolicyRule) -> Non
             )
 
 
+def _validate_browser_fetch(args: dict[str, Any], rule: ToolPolicyRule) -> None:
+    raw_url = args.get("url")
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        raise ArgumentValidationError("Argument 'url' must be a non-empty string.")
+
+    parsed = urlparse(raw_url.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ArgumentValidationError(f"Invalid or unsupported URL scheme: '{raw_url}'")
+
+    host = parsed.hostname.lower().rstrip(".")
+    if host in {"localhost", "localhost.localdomain"}:
+        raise ArgumentValidationError("Loopback hostnames are prohibited (SSRF protection).")
+
+    # Block literal private, loopback, link-local, or reserved IP addresses.
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            raise ArgumentValidationError(f"Private/local IP addresses are prohibited: '{host}'")
+    except ValueError:
+        pass
+
+    if not rule.allowed_domains:
+        raise ArgumentValidationError("No allowed_domains configured for browser.fetch.")
+
+    domain_ok = any(
+        host == d.lower() or host.endswith(f".{d.lower()}") for d in rule.allowed_domains
+    )
+    if not domain_ok:
+        raise ArgumentValidationError(f"Domain '{host}' is not in allowed_domains.")
+
+
 _VALIDATORS = {
     "workspace.read": _validate_workspace_read,
     "workspace.write": _validate_workspace_write,
     "database.select": _validate_database_select,
+    "browser.fetch": _validate_browser_fetch,
 }
 
 
